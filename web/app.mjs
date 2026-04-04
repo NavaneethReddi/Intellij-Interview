@@ -181,6 +181,16 @@ async function parseApiResponse(response) {
   }
 
   const text = await response.text();
+  const trimmed = text.trim();
+
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      // Fall through to the plain-text error path below.
+    }
+  }
+
   const preview = text.trim().slice(0, 120);
   throw new Error(
     `Chat API returned ${response.status} ${response.statusText || ""}. ` +
@@ -206,9 +216,7 @@ async function requestChat(payload) {
 
       if (!response.ok) {
         const message = parsed.error || `Request failed at ${endpoint}`;
-        const shouldStopFallback =
-          endpoint === "/.netlify/functions/chat" &&
-          response.headers.get("content-type")?.includes("application/json");
+        const shouldStopFallback = endpoint === "/.netlify/functions/chat";
 
         if (shouldStopFallback) {
           throw new Error(message);
@@ -228,6 +236,16 @@ async function requestChat(payload) {
       if (isNetlifyEnvError) {
         throw new Error(
           "Missing OPENROUTER_API_KEY. Add it to a local .env file and restart netlify dev."
+        );
+      }
+
+      const isOpenRouterAuthError =
+        endpoint === "/.netlify/functions/chat" &&
+        String(error.message || "").includes("OpenRouter request failed (401)");
+
+      if (isOpenRouterAuthError) {
+        throw new Error(
+          "OpenRouter rejected the API key with 401 User not found. Replace OPENROUTER_API_KEY in .env with a valid OpenRouter key and restart netlify dev."
         );
       }
     }
