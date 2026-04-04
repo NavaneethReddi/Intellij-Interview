@@ -466,6 +466,65 @@ button:hover .button-shine {
   transform: translateX(130%);
 }
 
+.interview-controls {
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.interview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.secondary-button,
+.ghost-button {
+  width: auto;
+  min-width: 170px;
+  padding: 14px 18px;
+  color: var(--text);
+  box-shadow: none;
+}
+
+.secondary-button {
+  background: linear-gradient(135deg, rgba(255, 141, 97, 0.92), rgba(255, 196, 110, 0.92));
+  color: #1b1208;
+}
+
+.ghost-button {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.voice-support {
+  margin-top: 14px;
+}
+
+.support-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(112, 224, 194, 0.12);
+  border: 1px solid rgba(112, 224, 194, 0.18);
+  color: var(--text);
+  font-size: 0.87rem;
+  font-weight: 700;
+}
+
+.muted-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.active-pill {
+  background: rgba(255, 141, 97, 0.16);
+  border-color: rgba(255, 141, 97, 0.28);
+  color: #ffd7c6;
+}
+
 .status {
   min-height: 1.6em;
   margin: 14px 4px 0;
@@ -489,6 +548,37 @@ button:hover .button-shine {
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: var(--answer-bg);
   overflow: hidden;
+}
+
+.interview-frame {
+  display: grid;
+  gap: 18px;
+}
+
+.console-section {
+  position: relative;
+  z-index: 1;
+  padding: 18px 18px 20px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.console-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.console-label {
+  margin: 0 0 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 0.72rem;
+  font-weight: 800;
 }
 
 .answer-grid {
@@ -520,6 +610,55 @@ button:hover .button-shine {
   display: inline-block;
   width: 1ch;
   animation: blink 1s steps(2, start) infinite;
+}
+
+.history-list {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 12px;
+}
+
+.empty-history {
+  color: var(--muted);
+}
+
+.history-item {
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(7, 13, 24, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.history-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.history-turn {
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.history-score {
+  font-size: 0.84rem;
+  color: #ffd6c7;
+}
+
+.history-copy {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.history-copy strong {
+  color: var(--text);
 }
 
 @keyframes drift {
@@ -595,5 +734,17 @@ button:hover .button-shine {
   .panel-head {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .console-header,
+  .history-item-head,
+  .interview-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .secondary-button,
+  .ghost-button {
+    width: 100%;
   }
 }

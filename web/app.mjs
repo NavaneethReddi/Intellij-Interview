@@ -3,18 +3,40 @@ import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build
 const fileInput = document.querySelector("#file-input");
 const questionInput = document.querySelector("#question-input");
 const askButton = document.querySelector("#ask-button");
+const startInterviewButton = document.querySelector("#start-interview-button");
+const recordAnswerButton = document.querySelector("#record-answer-button");
+const stopVoiceButton = document.querySelector("#stop-voice-button");
 const statusEl = document.querySelector("#status");
 const answerOutput = document.querySelector("#answer-output");
+const currentQuestionEl = document.querySelector("#current-question");
+const transcriptOutput = document.querySelector("#transcript-output");
+const interviewHistoryEl = document.querySelector("#interview-history");
+const interviewScoreEl = document.querySelector("#interview-score");
+const recordingPill = document.querySelector("#recording-pill");
+const voiceSupportPill = document.querySelector("#voice-support-pill");
 const statusBadge = document.querySelector("#status-badge");
 const fileChip = document.querySelector("#file-chip");
 const dropzone = document.querySelector("#dropzone");
 
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+const state = {
+  documentText: "",
+  documentFingerprint: "",
+  interviewHistory: [],
+  currentQuestion: "",
+  currentTranscript: "",
+  isInterviewActive: false,
+  isRecording: false,
+  isSubmittingAnswer: false,
+  recognition: null,
+  voiceSupported: Boolean(SpeechRecognition && window.speechSynthesis),
+};
 
 function getChatEndpoints() {
   const { hostname, port } = window.location;
   const endpoints = [];
-  const isLocalHost =
-    hostname === "127.0.0.1" || hostname === "localhost";
+  const isLocalHost = hostname === "127.0.0.1" || hostname === "localhost";
 
   if (isLocalHost && port === "8000") {
     endpoints.push("/api/chat", "/.netlify/functions/chat");
@@ -29,7 +51,6 @@ function getChatEndpoints() {
   endpoints.push("/.netlify/functions/chat", "/api/chat");
   return endpoints;
 }
-
 
 function setStatus(message, tone = "idle") {
   statusEl.textContent = message;
@@ -57,10 +78,70 @@ function setStatus(message, tone = "idle") {
   statusBadge.textContent = "Idle";
 }
 
-function setAnswerState(message, state = "empty") {
+function setAnswerState(message, stateName = "empty") {
   answerOutput.textContent = message;
-  answerOutput.classList.toggle("is-empty", state === "empty");
-  answerOutput.classList.toggle("is-loading", state === "loading");
+  answerOutput.classList.toggle("is-empty", stateName === "empty");
+  answerOutput.classList.toggle("is-loading", stateName === "loading");
+}
+
+function setQuestionState(message, stateName = "empty") {
+  currentQuestionEl.textContent = message;
+  currentQuestionEl.classList.toggle("is-empty", stateName === "empty");
+  currentQuestionEl.classList.toggle("is-loading", stateName === "loading");
+}
+
+function setTranscriptState(message, stateName = "empty") {
+  transcriptOutput.textContent = message;
+  transcriptOutput.classList.toggle("is-empty", stateName === "empty");
+  transcriptOutput.classList.toggle("is-loading", stateName === "loading");
+}
+
+function updateVoiceSupport() {
+  if (state.voiceSupported) {
+    voiceSupportPill.textContent = "Voice interview supported";
+    voiceSupportPill.classList.remove("muted-pill");
+    return;
+  }
+
+  voiceSupportPill.textContent = "Voice interview requires speech recognition support";
+  voiceSupportPill.classList.add("muted-pill");
+}
+
+function updateRecordingState(label, active = false) {
+  recordingPill.textContent = label;
+  recordingPill.classList.toggle("active-pill", active);
+  recordingPill.classList.toggle("muted-pill", !active);
+}
+
+function renderHistory() {
+  if (state.interviewHistory.length === 0) {
+    interviewHistoryEl.textContent = "No interview turns yet.";
+    interviewHistoryEl.className = "history-list empty-history";
+    interviewScoreEl.textContent = "Score pending";
+    return;
+  }
+
+  interviewHistoryEl.className = "history-list";
+  interviewHistoryEl.innerHTML = state.interviewHistory
+    .map(
+      (turn, index) => `
+        <article class="history-item">
+          <div class="history-item-head">
+            <span class="history-turn">Turn ${index + 1}</span>
+            <span class="history-score">Score ${turn.score}/10</span>
+          </div>
+          <p class="history-copy"><strong>Question:</strong> ${escapeHtml(turn.question)}</p>
+          <p class="history-copy"><strong>Answer:</strong> ${escapeHtml(turn.answer)}</p>
+          <p class="history-copy"><strong>Feedback:</strong> ${escapeHtml(turn.feedback)}</p>
+        </article>
+      `
+    )
+    .join("");
+
+  const average =
+    state.interviewHistory.reduce((total, turn) => total + (Number(turn.score) || 0), 0) /
+    state.interviewHistory.length;
+  interviewScoreEl.textContent = `Avg score ${average.toFixed(1)}/10`;
 }
 
 function updateFileChip(file) {
@@ -70,6 +151,26 @@ function updateFileChip(file) {
 function syncFileSelection(files) {
   const [file] = files || [];
   updateFileChip(file);
+  state.documentText = "";
+  state.documentFingerprint = "";
+  state.interviewHistory = [];
+  state.currentQuestion = "";
+  state.currentTranscript = "";
+  state.isInterviewActive = false;
+  setQuestionState("Start the interview to hear the first question.", "empty");
+  setTranscriptState("Your spoken answer will appear here.", "empty");
+  setAnswerState("No answer yet.", "empty");
+  renderHistory();
+  updateInterviewButtons();
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 async function parseApiResponse(response) {
@@ -104,12 +205,31 @@ async function requestChat(payload) {
       const parsed = await parseApiResponse(response);
 
       if (!response.ok) {
-        throw new Error(parsed.error || `Request failed at ${endpoint}`);
+        const message = parsed.error || `Request failed at ${endpoint}`;
+        const shouldStopFallback =
+          endpoint === "/.netlify/functions/chat" &&
+          response.headers.get("content-type")?.includes("application/json");
+
+        if (shouldStopFallback) {
+          throw new Error(message);
+        }
+
+        throw new Error(message);
       }
 
       return parsed;
     } catch (error) {
       errors.push(`${endpoint}: ${error.message || "Request failed"}`);
+
+      const isNetlifyEnvError =
+        endpoint === "/.netlify/functions/chat" &&
+        String(error.message || "").includes("Missing OPENROUTER_API_KEY");
+
+      if (isNetlifyEnvError) {
+        throw new Error(
+          "Missing OPENROUTER_API_KEY. Add it to a local .env file and restart netlify dev."
+        );
+      }
     }
   }
 
@@ -127,8 +247,7 @@ async function extractPdfText(file) {
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
     const page = await pdf.getPage(pageNumber);
     const textContent = await page.getTextContent();
-    const text = textContent.items.map((item) => item.str).join(" ");
-    pages.push(text);
+    pages.push(textContent.items.map((item) => item.str).join(" "));
   }
 
   return pages.join("\n");
@@ -159,6 +278,260 @@ async function extractText(file) {
   throw new Error("Only PDF and DOCX files are supported");
 }
 
+async function ensureDocumentText() {
+  const file = fileInput.files?.[0];
+  if (!file) {
+    throw new Error("Choose a PDF or DOCX resume first.");
+  }
+
+  const fingerprint = `${file.name}:${file.size}:${file.lastModified}`;
+  if (state.documentText && state.documentFingerprint === fingerprint) {
+    return state.documentText;
+  }
+
+  setStatus("Extracting text from the uploaded file...", "busy");
+  const documentText = await extractText(file);
+  if (!documentText.trim()) {
+    throw new Error("The file did not contain readable text");
+  }
+
+  state.documentText = documentText;
+  state.documentFingerprint = fingerprint;
+  return documentText;
+}
+
+function speakText(text) {
+  if (!window.speechSynthesis || !text) {
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = 1;
+  utterance.pitch = 1;
+  utterance.onstart = () => {
+    stopVoiceButton.disabled = false;
+  };
+  utterance.onend = () => {
+    if (!state.isRecording) {
+      stopVoiceButton.disabled = true;
+    }
+  };
+  window.speechSynthesis.speak(utterance);
+}
+
+function stopVoice() {
+  if (state.recognition && state.isRecording) {
+    state.recognition.stop();
+  }
+  if (window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
+  if (!state.isRecording) {
+    stopVoiceButton.disabled = true;
+  }
+}
+
+function updateInterviewButtons() {
+  const hasFile = Boolean(fileInput.files?.[0]);
+  const canRecord =
+    state.voiceSupported &&
+    state.isInterviewActive &&
+    !state.isRecording &&
+    !state.isSubmittingAnswer &&
+    Boolean(state.currentQuestion);
+
+  startInterviewButton.disabled = !hasFile || state.isSubmittingAnswer;
+  recordAnswerButton.disabled = !canRecord;
+  stopVoiceButton.disabled = !(state.isRecording || window.speechSynthesis?.speaking);
+}
+
+async function submitInterviewAnswer(answer) {
+  state.isSubmittingAnswer = true;
+  updateInterviewButtons();
+  setTranscriptState(answer, "ready");
+  setAnswerState("Reviewing your answer...", "loading");
+
+  try {
+    const documentText = await ensureDocumentText();
+    const payload = await requestChat({
+      action: "interview_turn",
+      documentText,
+      answer,
+      history: state.interviewHistory,
+    });
+
+    state.interviewHistory.push({
+      question: state.currentQuestion,
+      answer,
+      feedback: payload.feedback || "Feedback unavailable.",
+      score: Number(payload.score) || 0,
+    });
+    renderHistory();
+    setAnswerState(
+      `${payload.feedback || "Feedback unavailable."}\n\n${payload.summary || ""}`.trim(),
+      "ready"
+    );
+
+    if (payload.shouldEnd) {
+      state.isInterviewActive = false;
+      state.currentQuestion = "";
+      setQuestionState("Interview complete. Review your feedback and history.", "empty");
+      setStatus("Interview finished.", "success");
+      stopVoiceButton.disabled = true;
+      return;
+    }
+
+    state.currentQuestion = payload.question || "Tell me more about your most relevant experience.";
+    setQuestionState(state.currentQuestion, "ready");
+    setStatus("Next interview question is ready.", "success");
+    speakText(state.currentQuestion);
+  } catch (error) {
+    setAnswerState("Unable to continue the interview.", "empty");
+    setStatus(error.message || "Unexpected error", "error");
+  } finally {
+    state.isSubmittingAnswer = false;
+    updateInterviewButtons();
+  }
+}
+
+function createRecognition() {
+  if (!state.voiceSupported) {
+    return null;
+  }
+
+  const recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onstart = () => {
+    state.isRecording = true;
+    state.currentTranscript = "";
+    updateRecordingState("Listening", true);
+    setTranscriptState("Listening...", "loading");
+    updateInterviewButtons();
+  };
+
+  recognition.onresult = (event) => {
+    let transcript = "";
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      transcript += event.results[index][0].transcript;
+    }
+    state.currentTranscript = transcript.trim();
+    setTranscriptState(state.currentTranscript || "Listening...", state.currentTranscript ? "ready" : "loading");
+  };
+
+  recognition.onerror = (event) => {
+    state.isRecording = false;
+    updateRecordingState("Mic error", false);
+    setStatus(`Speech recognition error: ${event.error}`, "error");
+    updateInterviewButtons();
+  };
+
+  recognition.onend = async () => {
+    state.isRecording = false;
+    updateRecordingState("Mic idle", false);
+    updateInterviewButtons();
+
+    if (!state.currentTranscript) {
+      setTranscriptState("No speech captured. Try recording again.", "empty");
+      return;
+    }
+
+    await submitInterviewAnswer(state.currentTranscript);
+  };
+
+  return recognition;
+}
+
+async function handleManualQuestion() {
+  const question = questionInput.value.trim();
+  if (!question) {
+    setStatus("Enter a manual question.", "error");
+    return;
+  }
+
+  askButton.disabled = true;
+  setAnswerState("Working", "loading");
+
+  try {
+    const documentText = await ensureDocumentText();
+    setStatus("Sending document context to the chat API...", "busy");
+    const payload = await requestChat({
+      action: "qa",
+      documentText,
+      question,
+    });
+    setAnswerState(payload.answer, "ready");
+    setStatus("Answer generated.", "success");
+  } catch (error) {
+    setAnswerState("Unable to answer the question.", "empty");
+    setStatus(error.message || "Unexpected error", "error");
+  } finally {
+    askButton.disabled = false;
+    updateInterviewButtons();
+  }
+}
+
+async function startInterview() {
+  if (!state.voiceSupported) {
+    setStatus("This browser does not support voice interview mode.", "error");
+    return;
+  }
+
+  startInterviewButton.disabled = true;
+  setQuestionState("Preparing the interview...", "loading");
+  setTranscriptState("Your spoken answer will appear here.", "empty");
+  setAnswerState("Building your first interview prompt...", "loading");
+
+  try {
+    const documentText = await ensureDocumentText();
+    setStatus("Creating a resume-based interview...", "busy");
+    const payload = await requestChat({
+      action: "interview_init",
+      documentText,
+    });
+
+    state.interviewHistory = [];
+    state.isInterviewActive = true;
+    state.currentQuestion =
+      payload.question || "Tell me about yourself and the strongest experience in your resume.";
+
+    renderHistory();
+    setQuestionState(state.currentQuestion, "ready");
+    setAnswerState(
+      [payload.intro, payload.candidateSnapshot, (payload.focusAreas || []).length
+        ? `Focus areas: ${(payload.focusAreas || []).join(", ")}`
+        : ""]
+        .filter(Boolean)
+        .join("\n\n"),
+      "ready"
+    );
+    setStatus("Interview is ready. Listen for the question or press Record Answer.", "success");
+    speakText([payload.intro, state.currentQuestion].filter(Boolean).join(" "));
+  } catch (error) {
+    state.isInterviewActive = false;
+    setQuestionState("Unable to start the interview.", "empty");
+    setAnswerState("Interview setup failed.", "empty");
+    setStatus(error.message || "Unexpected error", "error");
+  } finally {
+    updateInterviewButtons();
+  }
+}
+
+function startRecording() {
+  if (!state.recognition) {
+    setStatus("Voice capture is not available in this browser.", "error");
+    return;
+  }
+
+  stopVoice();
+  state.currentTranscript = "";
+  state.recognition.start();
+}
+
 ["dragenter", "dragover"].forEach((eventName) => {
   dropzone.addEventListener(eventName, (event) => {
     event.preventDefault();
@@ -187,46 +560,17 @@ fileInput.addEventListener("change", () => {
   syncFileSelection(fileInput.files);
 });
 
-askButton.addEventListener("click", async () => {
-  const file = fileInput.files?.[0];
-  const question = questionInput.value.trim();
+askButton.addEventListener("click", handleManualQuestion);
+startInterviewButton.addEventListener("click", startInterview);
+recordAnswerButton.addEventListener("click", startRecording);
+stopVoiceButton.addEventListener("click", stopVoice);
 
-  if (!file) {
-    setStatus("Choose a PDF or DOCX file.", "error");
-    return;
-  }
-
-  if (!question) {
-    setStatus("Enter a question.", "error");
-    return;
-  }
-
-  askButton.disabled = true;
-  setAnswerState("Working", "loading");
-
-  try {
-    setStatus("Extracting text from the uploaded file...", "busy");
-    const documentText = await extractText(file);
-
-    if (!documentText.trim()) {
-      throw new Error("The file did not contain readable text");
-    }
-
-    setStatus("Sending document context to the chat API...", "busy");
-    const payload = await requestChat({
-      documentText,
-      question,
-    });
-
-    setAnswerState(payload.answer, "ready");
-    setStatus("Answer generated.", "success");
-  } catch (error) {
-    setAnswerState("Unable to answer the question.", "empty");
-    setStatus(error.message || "Unexpected error", "error");
-  } finally {
-    askButton.disabled = false;
-  }
-});
-
+state.recognition = createRecognition();
+updateVoiceSupport();
+updateRecordingState("Mic idle", false);
 updateFileChip();
+renderHistory();
+setQuestionState("Start the interview to hear the first question.", "empty");
+setTranscriptState("Your spoken answer will appear here.", "empty");
 setAnswerState("No answer yet.", "empty");
+updateInterviewButtons();
