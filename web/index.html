@@ -21,13 +21,49 @@
     </div>
 
     <main class="app-shell">
+      <section class="hero reveal">
+        <div class="hero-copy">
+          <p class="eyebrow">AI Interview Studio</p>
+          <h1>Upload a resume. Run a live voice interview.</h1>
+          <p class="lede">
+            The system reads the resume, asks tailored interview questions out loud,
+            listens to spoken answers, and keeps the interview moving with focused follow-ups.
+          </p>
+          <div class="hero-metrics">
+            <article class="metric-card">
+              <span class="metric-value">Resume-aware</span>
+              <span class="metric-label">Questions are grounded in the uploaded profile</span>
+            </article>
+            <article class="metric-card">
+              <span class="metric-value">Voice loop</span>
+              <span class="metric-label">Text-to-speech and browser speech recognition</span>
+            </article>
+            <article class="metric-card">
+              <span class="metric-value">Live coaching</span>
+              <span class="metric-label">Feedback and scoring after every answer</span>
+            </article>
+          </div>
+        </div>
 
+        <aside class="hero-aside reveal">
+          <div class="mini-card mini-card-top">
+            <span class="mini-label">Interview flow</span>
+            <strong>Upload resume</strong>
+            <strong>Start voice mode</strong>
+            <strong>Answer naturally</strong>
+          </div>
+          <div class="mini-card mini-card-bottom">
+            <span class="mini-label">Browser note</span>
+            <p>Voice input works best in Chrome-based browsers with microphone permission enabled.</p>
+          </div>
+        </aside>
+      </section>
       <section class="workspace">
         <section class="panel composer reveal">
           <div class="panel-head">
             <div>
               <p class="panel-kicker">Input</p>
-              <h2>Ask about a document</h2>
+              <h2>Resume and interview setup</h2>
             </div>
             <span id="status-badge" class="status-badge">Idle</span>
           </div>
@@ -39,17 +75,17 @@
               accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             />
             <span class="upload-icon">+</span>
-            <span class="upload-title">Drop a file here or click to browse</span>
-            <span class="upload-subtitle">Supports PDF and DOCX files</span>
+            <span class="upload-title">Drop a resume here or click to browse</span>
+            <span class="upload-subtitle">Supports PDF and DOCX resumes</span>
             <span id="file-chip" class="file-chip">No file selected</span>
           </label>
 
           <label class="field">
-            <span>Question</span>
+            <span>Manual question</span>
             <textarea
               id="question-input"
               rows="6"
-              placeholder="What does this document say about budget changes, deadlines, or major decisions?"
+              placeholder="Optional: ask a manual question about the resume, or skip this and use the voice interview controls below."
             ></textarea>
           </label>
 
@@ -60,20 +96,62 @@
             </button>
             <p id="status" class="status">Ready when you are.</p>
           </div>
+
+          <div class="interview-controls">
+            <div class="interview-actions">
+              <button id="start-interview-button" type="button" class="secondary-button">
+                Start Voice Interview
+              </button>
+              <button id="record-answer-button" type="button" class="ghost-button" disabled>
+                Record Answer
+              </button>
+              <button id="stop-voice-button" type="button" class="ghost-button" disabled>
+                Stop Voice
+              </button>
+            </div>
+
+            <div class="voice-support">
+              <span id="voice-support-pill" class="support-pill">Checking browser voice support</span>
+            </div>
+          </div>
         </section>
 
         <section class="panel answer-panel reveal">
           <div class="panel-head">
             <div>
               <p class="panel-kicker">Output</p>
-              <h2>Answer</h2>
+              <h2>Interview console</h2>
             </div>
             <span class="answer-tag">Live response</span>
           </div>
 
-          <div class="answer-frame">
+          <div class="answer-frame interview-frame">
             <div class="answer-grid"></div>
-            <div id="answer-output" class="answer">No answer yet......</div>
+            <div class="console-section">
+              <p class="console-label">Current question</p>
+              <div id="current-question" class="answer is-empty">Start the interview to hear the first question.</div>
+            </div>
+
+            <div class="console-section">
+              <div class="console-header">
+                <p class="console-label">Live transcript</p>
+                <span id="recording-pill" class="support-pill muted-pill">Mic idle</span>
+              </div>
+              <div id="transcript-output" class="answer is-empty">Your spoken answer will appear here.</div>
+            </div>
+
+            <div class="console-section">
+              <p class="console-label">Feedback</p>
+              <div id="answer-output" class="answer is-empty">No answer yet.</div>
+            </div>
+
+            <div class="console-section">
+              <div class="console-header">
+                <p class="console-label">Interview history</p>
+                <span id="interview-score" class="support-pill muted-pill">Score pending</span>
+              </div>
+              <div id="interview-history" class="history-list empty-history">No interview turns yet.</div>
+            </div>
           </div>
         </section>
       </section>

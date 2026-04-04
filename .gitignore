@@ -1,3 +1,6 @@
 .env
 __pycache__/
 node_modules/
+
+# Local Netlify folder
+.netlify

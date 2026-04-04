@@ -21,8 +21,8 @@ function chunkText(text, chunkSize = 1200, overlap = 200) {
 
 function dot(a, b) {
   let total = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    total += a[i] * b[i];
+  for (let index = 0; index < a.length; index += 1) {
+    total += a[index] * b[index];
   }
   return total;
 }
@@ -88,6 +88,112 @@ async function createAnswer(question, context, apiKey, chatModel) {
   return response.choices?.[0]?.message?.content || "No answer returned.";
 }
 
+function buildInterviewHistory(history = []) {
+  if (!Array.isArray(history) || history.length === 0) {
+    return "No prior interview turns.";
+  }
+
+  return history
+    .map(
+      (turn, index) =>
+        `Turn ${index + 1}\nQuestion: ${turn.question || ""}\nAnswer: ${turn.answer || ""}\n` +
+        `Feedback: ${turn.feedback || ""}\nScore: ${turn.score ?? "n/a"}`
+    )
+    .join("\n\n");
+}
+
+async function createStructuredJson(messages, apiKey, chatModel) {
+  const payload = {
+    model: chatModel,
+    temperature: 0.6,
+    max_tokens: 1400,
+    response_format: { type: "json_object" },
+    messages,
+  };
+  const response = await openRouterRequest("/chat/completions", payload, apiKey);
+  const content = response.choices?.[0]?.message?.content;
+
+  if (!content) {
+    throw new Error("No structured response returned.");
+  }
+
+  return JSON.parse(content);
+}
+
+async function initializeInterview(documentText, apiKey, chatModel) {
+  return createStructuredJson(
+    [
+      {
+        role: "system",
+        content:
+          "You are an experienced technical interviewer. The user uploaded a resume. " +
+          "Create a short voice interview opening based only on that resume. " +
+          "Return JSON with keys: intro, firstQuestion, focusAreas, candidateSnapshot. " +
+          "focusAreas must be an array of 3 short strings. candidateSnapshot must be a concise paragraph. " +
+          "The firstQuestion should be spoken naturally and be specific to the resume.",
+      },
+      {
+        role: "user",
+        content: `Resume text:\n${documentText}`,
+      },
+    ],
+    apiKey,
+    chatModel
+  );
+}
+
+async function continueInterview(documentText, history, latestAnswer, apiKey, chatModel) {
+  return createStructuredJson(
+    [
+      {
+        role: "system",
+        content:
+          "You are conducting a resume-based voice interview. " +
+          "Use only the provided resume and prior interview turns. " +
+          "Return JSON with keys: feedback, score, nextQuestion, shouldEnd, summary. " +
+          "score must be an integer from 1 to 10. " +
+          "feedback must be 2 or 3 sentences on the latest answer. " +
+          "nextQuestion must be a natural follow-up grounded in the resume unless shouldEnd is true. " +
+          "shouldEnd should be true after around 4 to 5 turns or if the interview feels complete. " +
+          "summary should be one concise sentence about the candidate's current interview performance.",
+      },
+      {
+        role: "user",
+        content:
+          `Resume text:\n${documentText}\n\n` +
+          `Interview history:\n${buildInterviewHistory(history)}\n\n` +
+          `Latest answer:\n${latestAnswer}`,
+      },
+    ],
+    apiKey,
+    chatModel
+  );
+}
+
+async function handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel) {
+  const chunks = chunkText(documentText).slice(0, 40);
+  if (!chunks.length) {
+    return Response.json({ error: "The uploaded file did not contain readable text" }, { status: 400 });
+  }
+
+  const embeddings = await createEmbeddings([...chunks, question], apiKey, embeddingModel);
+  const questionEmbedding = embeddings[embeddings.length - 1];
+  const ranked = chunks
+    .map((chunk, index) => ({
+      chunk,
+      score: cosineSimilarity(embeddings[index], questionEmbedding),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  const context = ranked
+    .map((item, index) => `Excerpt ${index + 1}:\n${item.chunk}`)
+    .join("\n\n");
+
+  const answer = await createAnswer(question, context, apiKey, chatModel);
+  return Response.json({ answer });
+}
+
 export default async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, {
@@ -113,33 +219,51 @@ export default async (req) => {
   const embeddingModel = Netlify.env.get("OPENROUTER_EMBEDDING_MODEL") || "openai/text-embedding-3-small";
 
   try {
-    const { documentText, question } = await req.json();
+    const {
+      action = "qa",
+      documentText,
+      question,
+      answer,
+      history = [],
+    } = await req.json();
 
-    if (!documentText || !question) {
-      return Response.json({ error: "documentText and question are required" }, { status: 400 });
+    if (!documentText?.trim()) {
+      return Response.json({ error: "documentText is required" }, { status: 400 });
     }
 
-    const chunks = chunkText(documentText).slice(0, 40);
-    if (!chunks.length) {
-      return Response.json({ error: "The uploaded file did not contain readable text" }, { status: 400 });
+    if (action === "qa") {
+      if (!question?.trim()) {
+        return Response.json({ error: "question is required" }, { status: 400 });
+      }
+      return handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel);
     }
 
-    const embeddings = await createEmbeddings([...chunks, question], apiKey, embeddingModel);
-    const questionEmbedding = embeddings[embeddings.length - 1];
-    const ranked = chunks
-      .map((chunk, index) => ({
-        chunk,
-        score: cosineSimilarity(embeddings[index], questionEmbedding),
-      }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
+    if (action === "interview_init") {
+      const payload = await initializeInterview(documentText, apiKey, chatModel);
+      return Response.json({
+        intro: payload.intro || "Let us begin with your background.",
+        question: payload.firstQuestion || "Tell me about yourself and how this resume reflects your strengths.",
+        focusAreas: Array.isArray(payload.focusAreas) ? payload.focusAreas.slice(0, 3) : [],
+        candidateSnapshot: payload.candidateSnapshot || "",
+      });
+    }
 
-    const context = ranked
-      .map((item, index) => `Excerpt ${index + 1}:\n${item.chunk}`)
-      .join("\n\n");
+    if (action === "interview_turn") {
+      if (!answer?.trim()) {
+        return Response.json({ error: "answer is required" }, { status: 400 });
+      }
 
-    const answer = await createAnswer(question, context, apiKey, chatModel);
-    return Response.json({ answer });
+      const payload = await continueInterview(documentText, history, answer, apiKey, chatModel);
+      return Response.json({
+        feedback: payload.feedback || "Your answer was clear but could use more specifics.",
+        score: Number.isFinite(payload.score) ? payload.score : 7,
+        question: payload.nextQuestion || "",
+        shouldEnd: Boolean(payload.shouldEnd),
+        summary: payload.summary || "",
+      });
+    }
+
+    return Response.json({ error: "Unsupported action" }, { status: 400 });
   } catch (error) {
     return Response.json({ error: error.message || "Unexpected server error" }, { status: 500 });
   }
