@@ -1,46 +1,15 @@
-const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+const CHAT_MODEL = "gpt-4o-mini";
 
-function chunkText(text, chunkSize = 1200, overlap = 200) {
-  const normalized = text.replace(/\r\n/g, "\n").trim();
-  if (!normalized) {
-    return [];
+function truncateText(text, maxChars = 12000) {
+  if (text.length <= maxChars) {
+    return text;
   }
-
-  const chunks = [];
-  let start = 0;
-  while (start < normalized.length) {
-    const end = Math.min(start + chunkSize, normalized.length);
-    chunks.push(normalized.slice(start, end));
-    if (end >= normalized.length) {
-      break;
-    }
-    start = Math.max(end - overlap, start + 1);
-  }
-  return chunks;
+  return text.slice(0, maxChars) + "\n\n[Document truncated for length]";
 }
 
-function dot(a, b) {
-  let total = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    total += a[index] * b[index];
-  }
-  return total;
-}
-
-function magnitude(vector) {
-  return Math.sqrt(dot(vector, vector));
-}
-
-function cosineSimilarity(a, b) {
-  const denom = magnitude(a) * magnitude(b);
-  if (!denom) {
-    return 0;
-  }
-  return dot(a, b) / denom;
-}
-
-async function openRouterRequest(path, payload, apiKey) {
-  const response = await fetch(`${OPENROUTER_BASE_URL}${path}`, {
+async function openaiRequest(path, payload, apiKey, baseUrl) {
+  const url = `${baseUrl}${path}`;
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -51,24 +20,16 @@ async function openRouterRequest(path, payload, apiKey) {
 
   if (!response.ok) {
     const details = await response.text();
-    throw new Error(`OpenRouter request failed (${response.status}): ${details}`);
+    throw new Error(`AI request failed (${response.status}): ${details}`);
   }
 
   return response.json();
 }
 
-async function createEmbeddings(inputs, apiKey, embeddingModel) {
+async function createAnswer(question, documentText, apiKey, baseUrl) {
+  const context = truncateText(documentText);
   const payload = {
-    model: embeddingModel,
-    input: inputs,
-  };
-  const response = await openRouterRequest("/embeddings", payload, apiKey);
-  return response.data.map((item) => item.embedding);
-}
-
-async function createAnswer(question, context, apiKey, chatModel) {
-  const payload = {
-    model: chatModel,
+    model: CHAT_MODEL,
     temperature: 0.3,
     max_tokens: 1000,
     messages: [
@@ -84,7 +45,7 @@ async function createAnswer(question, context, apiKey, chatModel) {
       },
     ],
   };
-  const response = await openRouterRequest("/chat/completions", payload, apiKey);
+  const response = await openaiRequest("/chat/completions", payload, apiKey, baseUrl);
   return response.choices?.[0]?.message?.content || "No answer returned.";
 }
 
@@ -102,15 +63,15 @@ function buildInterviewHistory(history = []) {
     .join("\n\n");
 }
 
-async function createStructuredJson(messages, apiKey, chatModel) {
+async function createStructuredJson(messages, apiKey, baseUrl) {
   const payload = {
-    model: chatModel,
+    model: CHAT_MODEL,
     temperature: 0.6,
     max_tokens: 1400,
     response_format: { type: "json_object" },
     messages,
   };
-  const response = await openRouterRequest("/chat/completions", payload, apiKey);
+  const response = await openaiRequest("/chat/completions", payload, apiKey, baseUrl);
   const content = response.choices?.[0]?.message?.content;
 
   if (!content) {
@@ -120,7 +81,7 @@ async function createStructuredJson(messages, apiKey, chatModel) {
   return JSON.parse(content);
 }
 
-async function initializeInterview(documentText, apiKey, chatModel) {
+async function initializeInterview(documentText, apiKey, baseUrl) {
   return createStructuredJson(
     [
       {
@@ -134,15 +95,15 @@ async function initializeInterview(documentText, apiKey, chatModel) {
       },
       {
         role: "user",
-        content: `Resume text:\n${documentText}`,
+        content: `Resume text:\n${truncateText(documentText)}`,
       },
     ],
     apiKey,
-    chatModel
+    baseUrl
   );
 }
 
-async function continueInterview(documentText, history, latestAnswer, apiKey, chatModel) {
+async function continueInterview(documentText, history, latestAnswer, apiKey, baseUrl) {
   return createStructuredJson(
     [
       {
@@ -160,38 +121,14 @@ async function continueInterview(documentText, history, latestAnswer, apiKey, ch
       {
         role: "user",
         content:
-          `Resume text:\n${documentText}\n\n` +
+          `Resume text:\n${truncateText(documentText)}\n\n` +
           `Interview history:\n${buildInterviewHistory(history)}\n\n` +
           `Latest answer:\n${latestAnswer}`,
       },
     ],
     apiKey,
-    chatModel
+    baseUrl
   );
-}
-
-async function handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel) {
-  const chunks = chunkText(documentText).slice(0, 40);
-  if (!chunks.length) {
-    return Response.json({ error: "The uploaded file did not contain readable text" }, { status: 400 });
-  }
-
-  const embeddings = await createEmbeddings([...chunks, question], apiKey, embeddingModel);
-  const questionEmbedding = embeddings[embeddings.length - 1];
-  const ranked = chunks
-    .map((chunk, index) => ({
-      chunk,
-      score: cosineSimilarity(embeddings[index], questionEmbedding),
-    }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4);
-
-  const context = ranked
-    .map((item, index) => `Excerpt ${index + 1}:\n${item.chunk}`)
-    .join("\n\n");
-
-  const answer = await createAnswer(question, context, apiKey, chatModel);
-  return Response.json({ answer });
 }
 
 export default async (req) => {
@@ -210,13 +147,14 @@ export default async (req) => {
     return Response.json({ error: "Method not allowed" }, { status: 405 });
   }
 
-  const apiKey = Netlify.env.get("OPENROUTER_API_KEY");
-  if (!apiKey) {
-    return Response.json({ error: "Missing OPENROUTER_API_KEY" }, { status: 500 });
+  const apiKey = Netlify.env.get("OPENAI_API_KEY");
+  const baseUrl = Netlify.env.get("OPENAI_BASE_URL");
+  if (!apiKey || !baseUrl) {
+    return Response.json(
+      { error: "AI Gateway is not configured. Ensure the site has a production deploy on a credit-based Netlify plan." },
+      { status: 500 }
+    );
   }
-
-  const chatModel = Netlify.env.get("OPENROUTER_CHAT_MODEL") || "openai/gpt-4o-mini";
-  const embeddingModel = Netlify.env.get("OPENROUTER_EMBEDDING_MODEL") || "openai/text-embedding-3-small";
 
   try {
     const {
@@ -235,11 +173,12 @@ export default async (req) => {
       if (!question?.trim()) {
         return Response.json({ error: "question is required" }, { status: 400 });
       }
-      return handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel);
+      const result = await createAnswer(question, documentText, apiKey, baseUrl);
+      return Response.json({ answer: result });
     }
 
     if (action === "interview_init") {
-      const payload = await initializeInterview(documentText, apiKey, chatModel);
+      const payload = await initializeInterview(documentText, apiKey, baseUrl);
       return Response.json({
         intro: payload.intro || "Let us begin with your background.",
         question: payload.firstQuestion || "Tell me about yourself and how this resume reflects your strengths.",
@@ -253,7 +192,7 @@ export default async (req) => {
         return Response.json({ error: "answer is required" }, { status: 400 });
       }
 
-      const payload = await continueInterview(documentText, history, answer, apiKey, chatModel);
+      const payload = await continueInterview(documentText, history, answer, apiKey, baseUrl);
       return Response.json({
         feedback: payload.feedback || "Your answer was clear but could use more specifics.",
         score: Number.isFinite(payload.score) ? payload.score : 7,
@@ -267,4 +206,8 @@ export default async (req) => {
   } catch (error) {
     return Response.json({ error: error.message || "Unexpected server error" }, { status: 500 });
   }
+};
+
+export const config = {
+  path: "/api/chat",
 };
