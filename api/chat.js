@@ -173,7 +173,7 @@ async function continueInterview(documentText, history, latestAnswer, apiKey, ch
 async function handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel) {
   const chunks = chunkText(documentText).slice(0, 40);
   if (!chunks.length) {
-    return Response.json({ error: "The uploaded file did not contain readable text" }, { status: 400 });
+    return { error: "The uploaded file did not contain readable text", status: 400 };
   }
 
   const embeddings = await createEmbeddings([...chunks, question], apiKey, embeddingModel);
@@ -191,32 +191,29 @@ async function handleQuestionAnswer(documentText, question, apiKey, chatModel, e
     .join("\n\n");
 
   const answer = await createAnswer(question, context, apiKey, chatModel);
-  return Response.json({ answer });
+  return { answer };
 }
 
-export default async (req) => {
+export default async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
   if (req.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-      },
-    });
+    return res.status(200).end();
   }
 
   if (req.method !== "POST") {
-    return Response.json({ error: "Method not allowed" }, { status: 405 });
+    return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const apiKey = Netlify.env.get("OPENROUTER_API_KEY");
+  const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    return Response.json({ error: "Missing OPENROUTER_API_KEY" }, { status: 500 });
+    return res.status(500).json({ error: "Missing OPENROUTER_API_KEY" });
   }
 
-  const chatModel = Netlify.env.get("OPENROUTER_CHAT_MODEL") || "openai/gpt-4o-mini";
-  const embeddingModel = Netlify.env.get("OPENROUTER_EMBEDDING_MODEL") || "openai/text-embedding-3-small";
+  const chatModel = process.env.OPENROUTER_CHAT_MODEL || "openai/gpt-4o-mini";
+  const embeddingModel = process.env.OPENROUTER_EMBEDDING_MODEL || "openai/text-embedding-3-small";
 
   try {
     const {
@@ -225,22 +222,26 @@ export default async (req) => {
       question,
       answer,
       history = [],
-    } = await req.json();
+    } = req.body;
 
     if (!documentText?.trim()) {
-      return Response.json({ error: "documentText is required" }, { status: 400 });
+      return res.status(400).json({ error: "documentText is required" });
     }
 
     if (action === "qa") {
       if (!question?.trim()) {
-        return Response.json({ error: "question is required" }, { status: 400 });
+        return res.status(400).json({ error: "question is required" });
       }
-      return handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel);
+      const result = await handleQuestionAnswer(documentText, question, apiKey, chatModel, embeddingModel);
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(200).json(result);
     }
 
     if (action === "interview_init") {
       const payload = await initializeInterview(documentText, apiKey, chatModel);
-      return Response.json({
+      return res.status(200).json({
         intro: payload.intro || "Let us begin with your background.",
         question: payload.firstQuestion || "Tell me about yourself and how this resume reflects your strengths.",
         focusAreas: Array.isArray(payload.focusAreas) ? payload.focusAreas.slice(0, 3) : [],
@@ -250,11 +251,11 @@ export default async (req) => {
 
     if (action === "interview_turn") {
       if (!answer?.trim()) {
-        return Response.json({ error: "answer is required" }, { status: 400 });
+        return res.status(400).json({ error: "answer is required" });
       }
 
       const payload = await continueInterview(documentText, history, answer, apiKey, chatModel);
-      return Response.json({
+      return res.status(200).json({
         feedback: payload.feedback || "Your answer was clear but could use more specifics.",
         score: Number.isFinite(payload.score) ? payload.score : 7,
         question: payload.nextQuestion || "",
@@ -263,8 +264,8 @@ export default async (req) => {
       });
     }
 
-    return Response.json({ error: "Unsupported action" }, { status: 400 });
+    return res.status(400).json({ error: "Unsupported action" });
   } catch (error) {
-    return Response.json({ error: error.message || "Unexpected server error" }, { status: 500 });
+    return res.status(500).json({ error: error.message || "Unexpected server error" });
   }
-};
+}

@@ -34,22 +34,7 @@ const state = {
 };
 
 function getChatEndpoints() {
-  const { hostname, port } = window.location;
-  const endpoints = [];
-  const isLocalHost = hostname === "127.0.0.1" || hostname === "localhost";
-
-  if (isLocalHost && port === "8000") {
-    endpoints.push("/api/chat", "/.netlify/functions/chat");
-    return endpoints;
-  }
-
-  if (isLocalHost) {
-    endpoints.push("/.netlify/functions/chat", "/api/chat");
-    return endpoints;
-  }
-
-  endpoints.push("/.netlify/functions/chat", "/api/chat");
-  return endpoints;
+  return ["/api/chat"];
 }
 
 function setStatus(message, tone = "idle") {
